@@ -1,0 +1,288 @@
+// ============================================================================
+// TPC-C Supply Chain Example — Instance Model
+// ============================================================================
+//
+// Instantiates the 4-layer Hyperledger Fabric metamodel for a supply chain
+// scenario inspired by TPC-C. Five organizations collaborate across four
+// channels with varying endorsement policies.
+//
+// This file is intended to be used WITH the metamodel (hlf-4layer-metamodel.problem).
+// In Refinery, load both files together.
+//
+// Layer-by-layer structure:
+//   Layer 0: Consortium, Organizations, CollaborationIntents
+//   Layer 1: Channels, Chaincodes, Policies
+//   Layer 2: Orderers, Endorsers
+//   Layer 3: Hosts, Networks
+// ============================================================================
+
+
+// ============================================================================
+// LAYER 0: CONSORTIUM STRUCTURE
+// ============================================================================
+
+// The consortium
+Consortium(SupplyChainConsortium).
+
+// Organizations (by business role)
+Organization(Manufacturer).
+Organization(Distributor).
+Organization(Retailer).
+Organization(Courier).
+Organization(Regulator).
+
+members(SupplyChainConsortium, Manufacturer).
+members(SupplyChainConsortium, Distributor).
+members(SupplyChainConsortium, Retailer).
+members(SupplyChainConsortium, Courier).
+members(SupplyChainConsortium, Regulator).
+
+// Collaboration Intents
+CollaborationIntent(ReferenceDataSharing).
+CollaborationIntent(InventoryTracking).
+CollaborationIntent(OrderProcessing).
+CollaborationIntent(CustomerFulfillment).
+
+intents(SupplyChainConsortium, ReferenceDataSharing).
+intents(SupplyChainConsortium, InventoryTracking).
+intents(SupplyChainConsortium, OrderProcessing).
+intents(SupplyChainConsortium, CustomerFulfillment).
+
+// ReferenceDataSharing: All 5 organizations
+participants(ReferenceDataSharing, Manufacturer).
+participants(ReferenceDataSharing, Distributor).
+participants(ReferenceDataSharing, Retailer).
+participants(ReferenceDataSharing, Courier).
+participants(ReferenceDataSharing, Regulator).
+
+// InventoryTracking: Manufacturer, Distributor, Retailer, Regulator (not Courier)
+participants(InventoryTracking, Manufacturer).
+participants(InventoryTracking, Distributor).
+participants(InventoryTracking, Retailer).
+participants(InventoryTracking, Regulator).
+
+// OrderProcessing: Manufacturer, Distributor, Retailer (not Courier, Regulator)
+participants(OrderProcessing, Manufacturer).
+participants(OrderProcessing, Distributor).
+participants(OrderProcessing, Retailer).
+
+// CustomerFulfillment: Retailer, Courier only
+participants(CustomerFulfillment, Retailer).
+participants(CustomerFulfillment, Courier).
+
+
+// ============================================================================
+// LAYER 1: NETWORK ARCHITECTURE
+// ============================================================================
+
+// Channels
+Channel(ChCommon).
+Channel(ChInventory).
+Channel(ChNewOrders).
+Channel(ChCustomer).
+
+channels(SupplyChainConsortium, ChCommon).
+channels(SupplyChainConsortium, ChInventory).
+channels(SupplyChainConsortium, ChNewOrders).
+channels(SupplyChainConsortium, ChCustomer).
+
+// Realization links (Intent → Channel)
+realizedBy(ReferenceDataSharing, ChCommon).
+realizedBy(InventoryTracking, ChInventory).
+realizedBy(OrderProcessing, ChNewOrders).
+realizedBy(CustomerFulfillment, ChCustomer).
+
+// Policies
+AllPolicy(PolicyAll).
+MajorityPolicy(PolicyMajority).
+
+// Chaincodes on ChCommon (reference data)
+ChaincodeInstance(CC_Warehouse).
+ChaincodeInstance(CC_District).
+chaincodes(ChCommon, CC_Warehouse).
+chaincodes(ChCommon, CC_District).
+policy(CC_Warehouse, PolicyAll).
+policy(CC_District, PolicyAll).
+
+// Chaincodes on ChInventory (inventory tracking)
+ChaincodeInstance(CC_Item).
+ChaincodeInstance(CC_Stock).
+ChaincodeInstance(CC_Order).
+ChaincodeInstance(CC_OrderLine).
+chaincodes(ChInventory, CC_Item).
+chaincodes(ChInventory, CC_Stock).
+chaincodes(ChInventory, CC_Order).
+chaincodes(ChInventory, CC_OrderLine).
+policy(CC_Item, PolicyMajority).
+policy(CC_Stock, PolicyMajority).
+policy(CC_Order, PolicyMajority).
+policy(CC_OrderLine, PolicyMajority).
+
+// Chaincodes on ChNewOrders (order processing)
+ChaincodeInstance(CC_NewOrder).
+chaincodes(ChNewOrders, CC_NewOrder).
+policy(CC_NewOrder, PolicyMajority).
+
+// Chaincodes on ChCustomer (customer fulfillment)
+ChaincodeInstance(CC_Customer).
+ChaincodeInstance(CC_Payment).
+chaincodes(ChCustomer, CC_Customer).
+chaincodes(ChCustomer, CC_Payment).
+policy(CC_Customer, PolicyAll).
+policy(CC_Payment, PolicyAll).
+
+
+// ============================================================================
+// LAYER 3: INFRASTRUCTURE (defined before Layer 2 for deployment references)
+// ============================================================================
+
+// Communication network (single shared network for simplicity)
+CommunicationNetwork(ConsortiumNetwork).
+networks(SupplyChainConsortium, ConsortiumNetwork).
+
+// Hosts (one per organization)
+Host(HostMfr).
+Host(HostDist).
+Host(HostRet).
+Host(HostCour).
+Host(HostReg).
+
+hosts(Manufacturer, HostMfr).
+hosts(Distributor, HostDist).
+hosts(Retailer, HostRet).
+hosts(Courier, HostCour).
+hosts(Regulator, HostReg).
+
+// All hosts connected to the shared network
+connectedTo(HostMfr, ConsortiumNetwork).
+connectedTo(HostDist, ConsortiumNetwork).
+connectedTo(HostRet, ConsortiumNetwork).
+connectedTo(HostCour, ConsortiumNetwork).
+connectedTo(HostReg, ConsortiumNetwork).
+
+
+// ============================================================================
+// LAYER 2: NODE TOPOLOGY
+// ============================================================================
+
+// --- Ordering Nodes ---
+// One orderer per organization
+
+OrderingNode(OrdererMfr).
+OrderingNode(OrdererDist).
+OrderingNode(OrdererRet).
+OrderingNode(OrdererCour).
+OrderingNode(OrdererReg).
+
+// Deployment (Node → Host)
+deployedOn(OrdererMfr, HostMfr).
+deployedOn(OrdererDist, HostDist).
+deployedOn(OrdererRet, HostRet).
+deployedOn(OrdererCour, HostCour).
+deployedOn(OrdererReg, HostReg).
+
+// Orderer → Channel assignments (orderers serve channels their org participates in)
+
+// ChCommon: all 5 orderers
+orders(OrdererMfr, ChCommon).
+orders(OrdererDist, ChCommon).
+orders(OrdererRet, ChCommon).
+orders(OrdererCour, ChCommon).
+orders(OrdererReg, ChCommon).
+
+// ChInventory: Mfr, Dist, Ret, Reg (not Courier)
+orders(OrdererMfr, ChInventory).
+orders(OrdererDist, ChInventory).
+orders(OrdererRet, ChInventory).
+orders(OrdererReg, ChInventory).
+
+// ChNewOrders: Mfr, Dist, Ret (not Courier, Reg)
+orders(OrdererMfr, ChNewOrders).
+orders(OrdererDist, ChNewOrders).
+orders(OrdererRet, ChNewOrders).
+
+// ChCustomer: Ret, Cour only
+orders(OrdererRet, ChCustomer).
+orders(OrdererCour, ChCustomer).
+
+
+// --- Endorsing Nodes ---
+// One endorser per organization
+
+EndorsingNode(EndorserMfr).
+EndorsingNode(EndorserDist).
+EndorsingNode(EndorserRet).
+EndorsingNode(EndorserCour).
+EndorsingNode(EndorserReg).
+
+// Deployment (Node → Host)
+deployedOn(EndorserMfr, HostMfr).
+deployedOn(EndorserDist, HostDist).
+deployedOn(EndorserRet, HostRet).
+deployedOn(EndorserCour, HostCour).
+deployedOn(EndorserReg, HostReg).
+
+// Endorser → Chaincode assignments
+// Each endorser endorses chaincodes on channels their org participates in
+
+// Manufacturer endorses: ChCommon, ChInventory, ChNewOrders chaincodes
+endorses(EndorserMfr, CC_Warehouse).
+endorses(EndorserMfr, CC_District).
+endorses(EndorserMfr, CC_Item).
+endorses(EndorserMfr, CC_Stock).
+endorses(EndorserMfr, CC_Order).
+endorses(EndorserMfr, CC_OrderLine).
+endorses(EndorserMfr, CC_NewOrder).
+
+// Distributor endorses: ChCommon, ChInventory, ChNewOrders chaincodes
+endorses(EndorserDist, CC_Warehouse).
+endorses(EndorserDist, CC_District).
+endorses(EndorserDist, CC_Item).
+endorses(EndorserDist, CC_Stock).
+endorses(EndorserDist, CC_Order).
+endorses(EndorserDist, CC_OrderLine).
+endorses(EndorserDist, CC_NewOrder).
+
+// Retailer endorses: ChCommon, ChInventory, ChNewOrders, ChCustomer chaincodes
+endorses(EndorserRet, CC_Warehouse).
+endorses(EndorserRet, CC_District).
+endorses(EndorserRet, CC_Item).
+endorses(EndorserRet, CC_Stock).
+endorses(EndorserRet, CC_Order).
+endorses(EndorserRet, CC_OrderLine).
+endorses(EndorserRet, CC_NewOrder).
+endorses(EndorserRet, CC_Customer).
+endorses(EndorserRet, CC_Payment).
+
+// Courier endorses: ChCommon, ChCustomer chaincodes
+endorses(EndorserCour, CC_Warehouse).
+endorses(EndorserCour, CC_District).
+endorses(EndorserCour, CC_Customer).
+endorses(EndorserCour, CC_Payment).
+
+// Regulator endorses: ChCommon, ChInventory chaincodes
+endorses(EndorserReg, CC_Warehouse).
+endorses(EndorserReg, CC_District).
+endorses(EndorserReg, CC_Item).
+endorses(EndorserReg, CC_Stock).
+endorses(EndorserReg, CC_Order).
+endorses(EndorserReg, CC_OrderLine).
+
+
+// ============================================================================
+// SCOPE (for validation, not generation)
+// ============================================================================
+
+scope
+    Consortium = 1,
+    Organization = 5,
+    CollaborationIntent = 4,
+    Channel = 4,
+    ChaincodeInstance = 9,
+    Policy = 2,
+    Node = 10,
+    OrderingNode = 5,
+    EndorsingNode = 5,
+    Host = 5,
+    CommunicationNetwork = 1,
+    NetworkInterconnection = 0.
