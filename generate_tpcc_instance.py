@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Contributors to the HLF-Layered-Modeling Project.
+# Licensed under the MIT License. See LICENSE file in the project root for full license information.
 #!/usr/bin/env python3
 """
 Generate scaled TPC-C-like Hyperledger Fabric instance models.
