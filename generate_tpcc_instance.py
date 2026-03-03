@@ -1,3 +1,14 @@
+/*
+ * Copyright (c) 2026-present Contributors to the A Four-Layer Modeling 
+ * Framework for Policy-Driven Design in Hyperledger Fabric project.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * https://www.eclipse.org/legal/epl-2.0/.
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+
 # Copyright (c) 2026 Contributors to the HLF-Layered-Modeling Project.
 # Licensed under the MIT License. See LICENSE file in the project root for full license information.
 #!/usr/bin/env python3
