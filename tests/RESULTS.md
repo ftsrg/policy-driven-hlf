@@ -3,8 +3,8 @@
 Each `.problem` file below was opened in Refinery with the revised metamodel.
 The table lists the errors we expect and whether Refinery reported exactly these errors.
 
-Model version (commit): `PUT-COMMIT-HASH-HERE`
-Date of the runs: `PUT-DATE-HERE`
+Model version (commit): f80cab8
+Date of the runs: Dec. 21, 2026
 
 | File | What it tests | Expected errors | Result |
 |---|---|---|---|
