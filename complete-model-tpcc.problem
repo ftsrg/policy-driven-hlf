@@ -13,6 +13,28 @@
 //# Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 import builtin::view.
+// ============================================================================
+// Layered Hyperledger Fabric Metamodel (4 Layers)
+// ============================================================================
+//
+// A four-layer metamodel for Fabric network architecture validation.
+// Layers follow top-down refinement: business intent constrains network
+// architecture, which constrains node topology, which must be realizable
+// on physical infrastructure.
+//
+//   Layer 0: Consortium Structure  — who collaborates and why
+//   Layer 1: Network Architecture  — channels, chaincodes, policies
+//   Layer 2: Node Topology         — orderers, endorsers
+//   Layer 3: Infrastructure        — hosts, networks, interconnections
+//
+// Cross-layer predicates catch architectural violations invisible to
+// single-layer analysis: unrealized intents, participation mismatches,
+// trust distribution violations, and unreachable deployments.
+//
+// Scope: Models Fabric 2.x with Raft consensus.
+// Simplifications: No MSP, PDCs, or chaincode lifecycle.
+// ============================================================================
+
 
 // ============================================================================
 // LAYER 0: CONSORTIUM STRUCTURE
@@ -34,7 +56,32 @@ class Consortium {
     contains Channel[1..*] channels                      // Layer 1
     contains CommunicationNetwork[] networks             // Layer 3
     contains NetworkInterconnection[] interconnections   // Layer 3
+    // REV WP01-04 | R2-01, R3-04 | D7
+    // Governance requirements declared per consortium.
+
+    contains GovernanceRequirement[0..*] governanceRequirements
 }
+
+// REV WP01-04 | R2-01, R3-04 | D7
+// Project-specific governance requirements.
+
+@color(5)
+abstract class GovernanceRequirement {}
+
+class MultiOrgChannelRequirement
+    extends GovernanceRequirement {}
+
+class DistributedOrderingRequirement
+    extends GovernanceRequirement {}
+
+class DistributedHostingRequirement
+    extends GovernanceRequirement {}
+
+class SeparateOrdererHostsRequirement
+    extends GovernanceRequirement {}
+
+class MultiOrgApprovalRequirement
+    extends GovernanceRequirement {}
 
 // A real-world legal or institutional entity participating in the consortium.
 @color(0)
@@ -50,7 +97,7 @@ class Organization {
 // for a specific business purpose. The business-level precursor to a Channel.
 @color(5)
 class CollaborationIntent {
-    // Organizations that intend to transact. Minimum 2 (DLT rationale).
+    // Organizations that intend to transact. Minimum 2 is a modeling assumption.
     Organization[2..*] participants
     
     // Realization link to Layer 1
@@ -91,13 +138,20 @@ class Channel {
     
     // Backlink to Layer 0
     CollaborationIntent[0..1] realizes opposite realizedBy
+
+    // REV WP01-01 | R2-01 | D8
+    // Explicit application membership at Layer 1.
+    Organization[1..*] applicationMembers
 }
 
 // A deployed chaincode (smart contract) on a specific channel.
 @color(2)
 class ChaincodeInstance {
     refers Policy[1] policy
-    EndorsingNode[2..*] endorsedBy opposite endorses
+    // REV WP01 | R3-04
+// Allow a single endorsing node at metamodel level.
+
+    EndorsingNode[1..*] endorsedBy opposite endorses
 }
 
 // Endorsement policies define validity requirements for transactions.
@@ -105,7 +159,9 @@ class ChaincodeInstance {
 abstract class Policy {}
 
 class AnyPolicy      extends Policy {}  // At least one endorser
+
 class MajorityPolicy extends Policy {}  // >50% of participating orgs
+
 class AllPolicy      extends Policy {}  // All participating orgs
 
 
@@ -166,15 +222,21 @@ pred orgParticipatesInChannel(Organization o, Channel c) <->
     deployedOn(n, h),
     nodeParticipatesInChannel(n, c).
 
-// Channel needs multiple orgs (DLT rationale)
+// Check whether channel nodes belong to multiple organizations.
 pred channelHasMultipleOrgs(Channel c) <->
     orgParticipatesInChannel(o1, c),
     orgParticipatesInChannel(o2, c),
     o1 != o2.
 
-error singleOrgChannel(Channel c) <->
-    Channel(c),
-    !channelHasMultipleOrgs(c).
+// REV WP01-05 | R2-01, R3-04
+// Apply the multi-organization governance requirement
+// only when declared by the consortium.
+
+error singleOrgChannel(Channel ch) <->
+    channels(c, ch),
+    governanceRequirements(c, r),
+    MultiOrgChannelRequirement(r),
+    !channelHasMultipleOrgs(ch).
 
 // Channel needs at least one orderer
 error channelWithoutOrderer(Channel c) <->
@@ -186,18 +248,34 @@ error channelWithoutOrderer(Channel c) <->
 // LAYER 2: ENDORSEMENT VALIDATION
 // ============================================================================
 
+// REV WP01 | R2-01
+// Check endorsement against explicit application membership.
+
 pred canEndorse(EndorsingNode n, ChaincodeInstance ci) <->
-    nodeParticipatesInChannel(n, ch),
-    chaincodes(ch, ci).
+    deployedOn(n, h),
+    hosts(o, h),
+    orgInPolicyScope(o, ci).
 
 error crossChannelEndorsement(EndorsingNode n, ChaincodeInstance ci) <->
     endorses(n, ci),
     !canEndorse(n, ci).
 
 // Organization-level endorsement
-pred orgParticipatesInChaincode(Organization o, ChaincodeInstance ci) <->
+// REV WP01-03 | R2-01 | D8
+// Policy scope follows explicit application membership.
+
+pred orgInPolicyScope(
+    Organization o, ChaincodeInstance ci) <->
     chaincodes(ch, ci),
-    orgParticipatesInChannel(o, ch).
+    applicationMembers(ch, o).
+
+// REV WP01-03 | R2-01 | D8
+// Count endorsing organizations within the policy scope.
+
+pred scopedEndorser(
+    Organization o, ChaincodeInstance ci) <->
+    orgEndorsesChaincode(o, ci),
+    orgInPolicyScope(o, ci).
 
 pred orgEndorsesChaincode(Organization o, ChaincodeInstance ci) <->
     endorses(n, ci),
@@ -205,9 +283,12 @@ pred orgEndorsesChaincode(Organization o, ChaincodeInstance ci) <->
     hosts(o, h).
 
 // AllPolicy: every participating org must endorse
+// REV WP01-03 | R2-01
+// All application members must be able to endorse.
+
 pred fullyEndorsed(ChaincodeInstance ci) <->
-    count { orgParticipatesInChaincode(_, ci) } ==
-    count { orgEndorsesChaincode(_, ci) }.
+    count { orgInPolicyScope(_, ci) } ==
+    count { scopedEndorser(_, ci) }.
 
 error allPolicyNotSatisfied(ChaincodeInstance ci) <->
     chaincodePolicy(ci, p),
@@ -215,9 +296,12 @@ error allPolicyNotSatisfied(ChaincodeInstance ci) <->
     !fullyEndorsed(ci).
 
 // MajorityPolicy: >50% of participating orgs
+// REV WP01-03 | R2-01
+// Majority is calculated over application members.
+
 pred majorityEndorsed(ChaincodeInstance ci) <->
-    count { orgEndorsesChaincode(_, ci) } >
-    count { orgParticipatesInChaincode(_, ci) } / 2.
+    count { scopedEndorser(_, ci) } >
+    count { orgInPolicyScope(_, ci) } / 2.
 
 error majorityPolicyNotSatisfied(ChaincodeInstance ci) <->
     chaincodePolicy(ci, p),
@@ -225,14 +309,39 @@ error majorityPolicyNotSatisfied(ChaincodeInstance ci) <->
     !majorityEndorsed(ci).
 
 // AnyPolicy: at least one org
+// REV WP01-03 | R2-01
+// At least one application member can endorse.
+
 pred anyEndorsed(ChaincodeInstance ci) <->
-    count { orgEndorsesChaincode(_, ci) } >= 1.
+    count { scopedEndorser(_, ci) } >= 1.
 
 error anyPolicyNotSatisfied(ChaincodeInstance ci) <->
     chaincodePolicy(ci, p),
     AnyPolicy(p),
     !anyEndorsed(ci).
 
+// REV WP01-06 | R3-04 | D10
+// Governance may require approval from multiple organizations.
+
+pred requiresMultipleOrgApprovals(ChaincodeInstance ci) <->
+    policy(ci, p),
+    AllPolicy(p),
+    orgInPolicyScope(o1, ci),
+    orgInPolicyScope(o2, ci),
+    o1 != o2
+    ;
+    policy(ci, p),
+    MajorityPolicy(p),
+    orgInPolicyScope(o1, ci),
+    orgInPolicyScope(o2, ci),
+    o1 != o2.
+
+error singleOrgApproval(ChaincodeInstance ci) <->
+    chaincodes(ch, ci),
+    channels(c, ch),
+    governanceRequirements(c, r),
+    MultiOrgApprovalRequirement(r),
+    !requiresMultipleOrgApprovals(ci).
 
 // ============================================================================
 // LAYER 3: INFRASTRUCTURE
@@ -317,6 +426,16 @@ error unrealizedIntent(CollaborationIntent ci) <->
     CollaborationIntent(ci),
     !realizedBy(ci, _).
 
+// REV WP01-02 | R2-01 | D8
+// Intended participants must be application members
+// of the channel realizing their collaboration.
+
+error intentParticipantNotMember(
+    Channel ch, Organization o) <->
+    realizes(ch, ci),
+    participants(ci, o),
+    !applicationMembers(ch, o).
+
 // CL.2: Intended participant must actually participate
 error intendedParticipantNotOnChannel(CollaborationIntent ci, Organization o) <->
     participants(ci, o),
@@ -331,9 +450,12 @@ pred orgIntendedForChannel(Organization o, Channel ch) <->
 pred channelRealizesIntent(Channel ch) <->
     realizes(ch, _).
 
+// REV WP01 | Align V4 with Listing 4.
+// Participation mismatch for ordering organizations.
+
 error unintendedParticipant(Channel ch, Organization o) <->
     channelRealizesIntent(ch),
-    orgParticipatesInChannel(o, ch),
+    channelOrdererOrg(ch, o),
     !orgIntendedForChannel(o, ch).
 
 
@@ -354,8 +476,14 @@ pred channelHasDistributedOrdering(Channel ch) <->
     channelOrdererOrg(ch, o2),
     o1 != o2.
 
+// REV WP01-05 | R2-01
+// Distributed ordering as a governance requirement.
+
 error singleOrgOrdering(CollaborationIntent ci) <->
+    intents(c, ci),
     realizedBy(ci, ch),
+    governanceRequirements(c, r),
+    DistributedOrderingRequirement(r),
     !channelHasDistributedOrdering(ch).
 
 
@@ -364,8 +492,16 @@ error singleOrgOrdering(CollaborationIntent ci) <->
 // (Node Topology ↔ Infrastructure)
 // ============================================================================
 
-// CL.5: Orderers for the same channel on the same host = single point of failure
-error colocatedOrderers(Channel ch, OrderingNode n1, OrderingNode n2) <->
+// CL.5: Orderers of the same channel sharing a host.
+
+// REV WP01-05 | R2-01
+// Separate ordering hosts as a governance requirement.
+
+error colocatedOrderers(
+    Channel ch, OrderingNode n1, OrderingNode n2) <->
+    channels(c, ch),
+    governanceRequirements(c, r),
+    SeparateOrdererHostsRequirement(r),
     n1 != n2,
     orders(n1, ch),
     orders(n2, ch),
@@ -409,8 +545,14 @@ pred channelHasDistributedHosting(Channel ch) <->
     channelNodeHostedByOrg(ch, h2),
     h1 != h2.
 
+// REV WP01-05 | R2-01
+// Distributed hosting as a governance requirement.
+
 error illusoryDistribution(CollaborationIntent ci) <->
+    intents(c, ci),
     realizedBy(ci, ch),
+    governanceRequirements(c, r),
+    DistributedHostingRequirement(r),
     participants(ci, o1),
     participants(ci, o2),
     o1 != o2,
@@ -438,253 +580,36 @@ pred channelHasAlternativeNetwork(Channel ch, Organization monopolyOrg) <->
     !networkOwnedBy(net, monopolyOrg).
 
 
-
-// The consortium
-Consortium(SupplyChainConsortium).
-
-// Organizations (by business role)
-Organization(Manufacturer).
-Organization(Distributor).
-Organization(Retailer).
-Organization(Courier).
-Organization(Regulator).
-
-members(SupplyChainConsortium, Manufacturer).
-members(SupplyChainConsortium, Distributor).
-members(SupplyChainConsortium, Retailer).
-members(SupplyChainConsortium, Courier).
-members(SupplyChainConsortium, Regulator).
-
-// Collaboration Intents
-CollaborationIntent(ReferenceDataSharing).
-CollaborationIntent(InventoryTracking).
-CollaborationIntent(OrderProcessing).
-CollaborationIntent(CustomerFulfillment).
-
-intents(SupplyChainConsortium, ReferenceDataSharing).
-intents(SupplyChainConsortium, InventoryTracking).
-intents(SupplyChainConsortium, OrderProcessing).
-intents(SupplyChainConsortium, CustomerFulfillment).
-
-// ReferenceDataSharing: All 5 organizations
-participants(ReferenceDataSharing, Manufacturer).
-participants(ReferenceDataSharing, Distributor).
-participants(ReferenceDataSharing, Retailer).
-participants(ReferenceDataSharing, Courier).
-participants(ReferenceDataSharing, Regulator).
-
-// InventoryTracking: Manufacturer, Distributor, Retailer, Regulator (not Courier)
-participants(InventoryTracking, Manufacturer).
-participants(InventoryTracking, Distributor).
-participants(InventoryTracking, Retailer).
-participants(InventoryTracking, Regulator).
-
-// OrderProcessing: Manufacturer, Distributor, Retailer (not Courier, Regulator)
-participants(OrderProcessing, Manufacturer).
-participants(OrderProcessing, Distributor).
-participants(OrderProcessing, Retailer).
-
-// CustomerFulfillment: Retailer, Courier only
-participants(CustomerFulfillment, Retailer).
-participants(CustomerFulfillment, Courier).
-
-
 // ============================================================================
-// LAYER 1: NETWORK ARCHITECTURE
+// DIAGNOSTIC PREDICATES
 // ============================================================================
 
-// Channels
-Channel(ChCommon).
-Channel(ChInventory).
-Channel(ChNewOrders).
-Channel(ChCustomer).
+pred showOrgChannelParticipation(Organization o, Channel c) <->
+    orgParticipatesInChannel(o, c).
 
-channels(SupplyChainConsortium, ChCommon).
-channels(SupplyChainConsortium, ChInventory).
-channels(SupplyChainConsortium, ChNewOrders).
-channels(SupplyChainConsortium, ChCustomer).
+pred showOrgEndorsement(Organization o, ChaincodeInstance ci) <->
+    orgEndorsesChaincode(o, ci).
 
-// Realization links (Intent → Channel)
-realizedBy(ReferenceDataSharing, ChCommon).
-realizedBy(InventoryTracking, ChInventory).
-realizedBy(OrderProcessing, ChNewOrders).
-realizedBy(CustomerFulfillment, ChCustomer).
+pred showIntentRealization(CollaborationIntent ci, Channel ch) <->
+    realizedBy(ci, ch).
 
-// Policies
-AllPolicy(PolicyAll).
-MajorityPolicy(PolicyMajority).
+pred showHostConnectivity(Host h1, Host h2) <->
+    h1 != h2,
+    hostsCanCommunicate(h1, h2).
 
-// Chaincodes on ChCommon (reference data)
-ChaincodeInstance(CC_Warehouse).
-ChaincodeInstance(CC_District).
-chaincodes(ChCommon, CC_Warehouse).
-chaincodes(ChCommon, CC_District).
-policy(CC_Warehouse, PolicyAll).
-policy(CC_District, PolicyAll).
+pred showNetworkTopology(CommunicationNetwork n1, CommunicationNetwork n2) <->
+    n1 != n2,
+    networksConnected(n1, n2).
 
-// Chaincodes on ChInventory (inventory tracking)
-ChaincodeInstance(CC_Item).
-ChaincodeInstance(CC_Stock).
-ChaincodeInstance(CC_Order).
-ChaincodeInstance(CC_OrderLine).
-chaincodes(ChInventory, CC_Item).
-chaincodes(ChInventory, CC_Stock).
-chaincodes(ChInventory, CC_Order).
-chaincodes(ChInventory, CC_OrderLine).
-policy(CC_Item, PolicyMajority).
-policy(CC_Stock, PolicyMajority).
-policy(CC_Order, PolicyMajority).
-policy(CC_OrderLine, PolicyMajority).
-
-// Chaincodes on ChNewOrders (order processing)
-ChaincodeInstance(CC_NewOrder).
-chaincodes(ChNewOrders, CC_NewOrder).
-policy(CC_NewOrder, PolicyMajority).
-
-// Chaincodes on ChCustomer (customer fulfillment)
-ChaincodeInstance(CC_Customer).
-ChaincodeInstance(CC_Payment).
-chaincodes(ChCustomer, CC_Customer).
-chaincodes(ChCustomer, CC_Payment).
-policy(CC_Customer, PolicyAll).
-policy(CC_Payment, PolicyAll).
-
-
-// ============================================================================
-// LAYER 3: INFRASTRUCTURE (defined before Layer 2 for deployment references)
-// ============================================================================
-
-// Communication network (single shared network for simplicity)
-CommunicationNetwork(ConsortiumNetwork).
-networks(SupplyChainConsortium, ConsortiumNetwork).
-
-// Hosts (one per organization)
-Host(HostMfr).
-Host(HostDist).
-Host(HostRet).
-Host(HostCour).
-Host(HostReg).
-
-hosts(Manufacturer, HostMfr).
-hosts(Distributor, HostDist).
-hosts(Retailer, HostRet).
-hosts(Courier, HostCour).
-hosts(Regulator, HostReg).
-
-// All hosts connected to the shared network
-connectedTo(HostMfr, ConsortiumNetwork).
-connectedTo(HostDist, ConsortiumNetwork).
-connectedTo(HostRet, ConsortiumNetwork).
-connectedTo(HostCour, ConsortiumNetwork).
-connectedTo(HostReg, ConsortiumNetwork).
-
-
-// ============================================================================
-// LAYER 2: NODE TOPOLOGY
-// ============================================================================
-
-// --- Ordering Nodes ---
-// One orderer per organization
-
-OrderingNode(OrdererMfr).
-OrderingNode(OrdererDist).
-OrderingNode(OrdererRet).
-OrderingNode(OrdererCour).
-OrderingNode(OrdererReg).
-
-// Deployment (Node → Host)
-deployedOn(OrdererMfr, HostMfr).
-deployedOn(OrdererDist, HostDist).
-deployedOn(OrdererRet, HostRet).
-deployedOn(OrdererCour, HostCour).
-deployedOn(OrdererReg, HostReg).
-
-// Orderer → Channel assignments (orderers serve channels their org participates in)
-
-// ChCommon: all 5 orderers
-orders(OrdererMfr, ChCommon).
-orders(OrdererDist, ChCommon).
-orders(OrdererRet, ChCommon).
-orders(OrdererCour, ChCommon).
-orders(OrdererReg, ChCommon).
-
-// ChInventory: Mfr, Dist, Ret, Reg (not Courier)
-orders(OrdererMfr, ChInventory).
-orders(OrdererDist, ChInventory).
-orders(OrdererRet, ChInventory).
-orders(OrdererReg, ChInventory).
-
-// ChNewOrders: Mfr, Dist, Ret (not Courier, Reg)
-orders(OrdererMfr, ChNewOrders).
-orders(OrdererDist, ChNewOrders).
-orders(OrdererRet, ChNewOrders).
-
-// ChCustomer: Ret, Cour only
-orders(OrdererRet, ChCustomer).
-orders(OrdererCour, ChCustomer).
-
-
-// --- Endorsing Nodes ---
-// One endorser per organization
-
-EndorsingNode(EndorserMfr).
-EndorsingNode(EndorserDist).
-EndorsingNode(EndorserRet).
-EndorsingNode(EndorserCour).
-EndorsingNode(EndorserReg).
-
-// Deployment (Node → Host)
-deployedOn(EndorserMfr, HostMfr).
-deployedOn(EndorserDist, HostDist).
-deployedOn(EndorserRet, HostRet).
-deployedOn(EndorserCour, HostCour).
-deployedOn(EndorserReg, HostReg).
-
-// Endorser → Chaincode assignments
-// Each endorser endorses chaincodes on channels their org participates in
-
-// Manufacturer endorses: ChCommon, ChInventory, ChNewOrders chaincodes
-endorses(EndorserMfr, CC_Warehouse).
-endorses(EndorserMfr, CC_District).
-endorses(EndorserMfr, CC_Item).
-endorses(EndorserMfr, CC_Stock).
-endorses(EndorserMfr, CC_Order).
-endorses(EndorserMfr, CC_OrderLine).
-endorses(EndorserMfr, CC_NewOrder).
-
-// Distributor endorses: ChCommon, ChInventory, ChNewOrders chaincodes
-endorses(EndorserDist, CC_Warehouse).
-endorses(EndorserDist, CC_District).
-endorses(EndorserDist, CC_Item).
-endorses(EndorserDist, CC_Stock).
-endorses(EndorserDist, CC_Order).
-endorses(EndorserDist, CC_OrderLine).
-endorses(EndorserDist, CC_NewOrder).
-
-// Retailer endorses: ChCommon, ChInventory, ChNewOrders, ChCustomer chaincodes
-endorses(EndorserRet, CC_Warehouse).
-endorses(EndorserRet, CC_District).
-endorses(EndorserRet, CC_Item).
-endorses(EndorserRet, CC_Stock).
-endorses(EndorserRet, CC_Order).
-endorses(EndorserRet, CC_OrderLine).
-endorses(EndorserRet, CC_NewOrder).
-endorses(EndorserRet, CC_Customer).
-endorses(EndorserRet, CC_Payment).
-
-// Courier endorses: ChCommon, ChCustomer chaincodes
-endorses(EndorserCour, CC_Warehouse).
-endorses(EndorserCour, CC_District).
-endorses(EndorserCour, CC_Customer).
-endorses(EndorserCour, CC_Payment).
-
-// Regulator endorses: ChCommon, ChInventory chaincodes
-endorses(EndorserReg, CC_Warehouse).
-endorses(EndorserReg, CC_District).
-endorses(EndorserReg, CC_Item).
-endorses(EndorserReg, CC_Stock).
-endorses(EndorserReg, CC_Order).
-endorses(EndorserReg, CC_OrderLine).
+declare SupplyChainConsortium, Manufacturer, Distributor, Retailer, Courier,
+	Regulator, ReferenceDataSharing, InventoryTracking, OrderProcessing,
+	CustomerFulfillment, ChCommon, ChInventory, ChNewOrders, ChCustomer,
+	PolicyAll, PolicyMajority, CC_Warehouse, CC_District, CC_Item, CC_Stock,
+	CC_Order, CC_OrderLine, CC_NewOrder, CC_Customer, CC_Payment,
+	ConsortiumNetwork, HostMfr, HostDist, HostRet, HostCour, HostReg,
+	OrdererMfr, OrdererDist, OrdererRet, OrdererCour, OrdererReg, EndorserMfr,
+	EndorserDist, EndorserRet, EndorserCour, EndorserReg, ReqMultiOrg, ReqDistOrdering, ReqDistHosting,
+ReqSeparateOrdererHosts, ReqMultiOrgApproval.
 
 !exists(Consortium::new).
 !exists(Organization::new).
@@ -699,12 +624,215 @@ endorses(EndorserReg, CC_OrderLine).
 !exists(Host::new).
 !exists(CommunicationNetwork::new).
 !exists(NetworkInterconnection::new).
+!exists(MultiOrgChannelRequirement::new).
+!exists(DistributedOrderingRequirement::new).
+!exists(DistributedHostingRequirement::new).
+!exists(SeparateOrdererHostsRequirement::new).
+!exists(MultiOrgApprovalRequirement::new).
+Consortium(SupplyChainConsortium).
+Organization(Manufacturer).
+Organization(Distributor).
+Organization(Retailer).
+Organization(Courier).
+Organization(Regulator).
+CollaborationIntent(ReferenceDataSharing).
+CollaborationIntent(InventoryTracking).
+CollaborationIntent(OrderProcessing).
+CollaborationIntent(CustomerFulfillment).
+Channel(ChCommon).
+Channel(ChInventory).
+Channel(ChNewOrders).
+Channel(ChCustomer).
+AllPolicy(PolicyAll).
+MajorityPolicy(PolicyMajority).
+ChaincodeInstance(CC_Warehouse).
+ChaincodeInstance(CC_District).
+ChaincodeInstance(CC_Item).
+ChaincodeInstance(CC_Stock).
+ChaincodeInstance(CC_Order).
+ChaincodeInstance(CC_OrderLine).
+ChaincodeInstance(CC_NewOrder).
+ChaincodeInstance(CC_Customer).
+ChaincodeInstance(CC_Payment).
+CommunicationNetwork(ConsortiumNetwork).
+Host(HostMfr).
+Host(HostDist).
+Host(HostRet).
+Host(HostCour).
+Host(HostReg).
+OrderingNode(OrdererMfr).
+OrderingNode(OrdererDist).
+OrderingNode(OrdererRet).
+OrderingNode(OrdererCour).
+OrderingNode(OrdererReg).
+EndorsingNode(EndorserMfr).
+EndorsingNode(EndorserDist).
+EndorsingNode(EndorserRet).
+EndorsingNode(EndorserCour).
+EndorsingNode(EndorserReg).
+// REV WP01 | Governance requirements for TPC-C.
+
+MultiOrgChannelRequirement(ReqMultiOrg).
+DistributedOrderingRequirement(ReqDistOrdering).
+DistributedHostingRequirement(ReqDistHosting).
+SeparateOrdererHostsRequirement(ReqSeparateOrdererHosts).
+MultiOrgApprovalRequirement(ReqMultiOrgApproval).
+
+members(SupplyChainConsortium, Manufacturer).
+members(SupplyChainConsortium, Distributor).
+members(SupplyChainConsortium, Retailer).
+members(SupplyChainConsortium, Courier).
+members(SupplyChainConsortium, Regulator).
+intents(SupplyChainConsortium, ReferenceDataSharing).
+intents(SupplyChainConsortium, InventoryTracking).
+intents(SupplyChainConsortium, OrderProcessing).
+intents(SupplyChainConsortium, CustomerFulfillment).
+channels(SupplyChainConsortium, ChCommon).
+channels(SupplyChainConsortium, ChInventory).
+channels(SupplyChainConsortium, ChNewOrders).
+channels(SupplyChainConsortium, ChCustomer).
+default !governanceRequirements(*, *).
+
+governanceRequirements(SupplyChainConsortium, ReqMultiOrg).
+governanceRequirements(SupplyChainConsortium, ReqDistOrdering).
+governanceRequirements(SupplyChainConsortium, ReqDistHosting).
+governanceRequirements(SupplyChainConsortium, ReqSeparateOrdererHosts).
+governanceRequirements(SupplyChainConsortium, ReqMultiOrgApproval).
+
+networks(SupplyChainConsortium, ConsortiumNetwork).
+hosts(Manufacturer, HostMfr).
+hosts(Distributor, HostDist).
+hosts(Retailer, HostRet).
+hosts(Courier, HostCour).
+hosts(Regulator, HostReg).
+chaincodes(ChCommon, CC_Warehouse).
+chaincodes(ChCommon, CC_District).
+chaincodes(ChInventory, CC_Item).
+chaincodes(ChInventory, CC_Stock).
+chaincodes(ChInventory, CC_Order).
+chaincodes(ChInventory, CC_OrderLine).
+chaincodes(ChNewOrders, CC_NewOrder).
+chaincodes(ChCustomer, CC_Customer).
+chaincodes(ChCustomer, CC_Payment).
 default !ownsNetworks(*, *).
 default !participants(*, *).
+participants(ReferenceDataSharing, Manufacturer).
+participants(ReferenceDataSharing, Distributor).
+participants(ReferenceDataSharing, Retailer).
+participants(ReferenceDataSharing, Courier).
+participants(ReferenceDataSharing, Regulator).
+participants(InventoryTracking, Manufacturer).
+participants(InventoryTracking, Distributor).
+participants(InventoryTracking, Retailer).
+participants(InventoryTracking, Regulator).
+participants(OrderProcessing, Manufacturer).
+participants(OrderProcessing, Distributor).
+participants(OrderProcessing, Retailer).
+participants(CustomerFulfillment, Retailer).
+participants(CustomerFulfillment, Courier).
 default !realizedBy(*, *).
+realizedBy(ReferenceDataSharing, ChCommon).
+realizedBy(InventoryTracking, ChInventory).
+realizedBy(OrderProcessing, ChNewOrders).
+realizedBy(CustomerFulfillment, ChCustomer).
+
+// REV WP01 | D8
+// Explicit channel membership of the TPC-C instance.
+
+default !applicationMembers(*, *).
+
+applicationMembers(ChCommon, Manufacturer).
+applicationMembers(ChCommon, Distributor).
+applicationMembers(ChCommon, Retailer).
+applicationMembers(ChCommon, Courier).
+applicationMembers(ChCommon, Regulator).
+
+applicationMembers(ChInventory, Manufacturer).
+applicationMembers(ChInventory, Distributor).
+applicationMembers(ChInventory, Retailer).
+applicationMembers(ChInventory, Regulator).
+
+applicationMembers(ChNewOrders, Manufacturer).
+applicationMembers(ChNewOrders, Distributor).
+applicationMembers(ChNewOrders, Retailer).
+
+applicationMembers(ChCustomer, Retailer).
+applicationMembers(ChCustomer, Courier).
+
 default !policy(*, *).
-default !endorses(*, *).
+policy(CC_Warehouse, PolicyAll).
+policy(CC_District, PolicyAll).
+policy(CC_Item, PolicyMajority).
+policy(CC_Stock, PolicyMajority).
+policy(CC_Order, PolicyMajority).
+policy(CC_OrderLine, PolicyMajority).
+policy(CC_NewOrder, PolicyMajority).
+policy(CC_Customer, PolicyAll).
+policy(CC_Payment, PolicyAll).
+default !endorsedBy(*, *).
+endorsedBy(CC_Warehouse, EndorserMfr).
+endorsedBy(CC_Warehouse, EndorserDist).
+endorsedBy(CC_Warehouse, EndorserRet).
+endorsedBy(CC_Warehouse, EndorserCour).
+endorsedBy(CC_Warehouse, EndorserReg).
+endorsedBy(CC_District, EndorserMfr).
+endorsedBy(CC_District, EndorserDist).
+endorsedBy(CC_District, EndorserRet).
+endorsedBy(CC_District, EndorserCour).
+endorsedBy(CC_District, EndorserReg).
+endorsedBy(CC_Item, EndorserMfr).
+endorsedBy(CC_Item, EndorserDist).
+endorsedBy(CC_Item, EndorserRet).
+endorsedBy(CC_Item, EndorserReg).
+endorsedBy(CC_Stock, EndorserMfr).
+endorsedBy(CC_Stock, EndorserDist).
+endorsedBy(CC_Stock, EndorserRet).
+endorsedBy(CC_Stock, EndorserReg).
+endorsedBy(CC_Order, EndorserMfr).
+endorsedBy(CC_Order, EndorserDist).
+endorsedBy(CC_Order, EndorserRet).
+endorsedBy(CC_Order, EndorserReg).
+endorsedBy(CC_OrderLine, EndorserMfr).
+endorsedBy(CC_OrderLine, EndorserDist).
+endorsedBy(CC_OrderLine, EndorserRet).
+endorsedBy(CC_OrderLine, EndorserReg).
+endorsedBy(CC_NewOrder, EndorserMfr).
+endorsedBy(CC_NewOrder, EndorserDist).
+endorsedBy(CC_NewOrder, EndorserRet).
+endorsedBy(CC_Customer, EndorserRet).
+endorsedBy(CC_Customer, EndorserCour).
+endorsedBy(CC_Payment, EndorserRet).
+endorsedBy(CC_Payment, EndorserCour).
 default !deployedOn(*, *).
+deployedOn(OrdererMfr, HostMfr).
+deployedOn(OrdererDist, HostDist).
+deployedOn(OrdererRet, HostRet).
+deployedOn(OrdererCour, HostCour).
+deployedOn(OrdererReg, HostReg).
+deployedOn(EndorserMfr, HostMfr).
+deployedOn(EndorserDist, HostDist).
+deployedOn(EndorserRet, HostRet).
+deployedOn(EndorserCour, HostCour).
+deployedOn(EndorserReg, HostReg).
 default !orders(*, *).
+orders(OrdererMfr, ChCommon).
+orders(OrdererMfr, ChInventory).
+orders(OrdererMfr, ChNewOrders).
+orders(OrdererDist, ChCommon).
+orders(OrdererDist, ChInventory).
+orders(OrdererDist, ChNewOrders).
+orders(OrdererRet, ChCommon).
+orders(OrdererRet, ChInventory).
+orders(OrdererRet, ChNewOrders).
+orders(OrdererRet, ChCustomer).
+orders(OrdererCour, ChCommon).
+orders(OrdererCour, ChCustomer).
+orders(OrdererReg, ChCommon).
+orders(OrdererReg, ChInventory).
 default !connectedTo(*, *).
+connectedTo(HostMfr, ConsortiumNetwork).
+connectedTo(HostDist, ConsortiumNetwork).
+connectedTo(HostRet, ConsortiumNetwork).
+connectedTo(HostCour, ConsortiumNetwork).
+connectedTo(HostReg, ConsortiumNetwork).
 default !links(*, *).
