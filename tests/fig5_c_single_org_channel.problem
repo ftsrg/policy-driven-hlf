@@ -1,0 +1,661 @@
+// ============================================================
+// FIGURE 5(c) Single-Organization Channel (requirement declared)
+// Expected errors : singleOrgChannel(ChPrivate)
+// Filter to show  : Channel, Organization, orgParticipatesInChannel, singleOrgChannel (optionally MultiOrgChannelRequirement, governanceRequirements)
+// CHANGED: the consortium declares MultiOrgChannelRequirement.
+// ============================================================
+
+import builtin::view.
+// ============================================================================
+// Layered Hyperledger Fabric Metamodel (4 Layers)
+// ============================================================================
+//
+// A four-layer metamodel for Fabric network architecture validation.
+// Layers follow top-down refinement: business intent constrains network
+// architecture, which constrains node topology, which must be realizable
+// on physical infrastructure.
+//
+//   Layer 0: Consortium Structure  — who collaborates and why
+//   Layer 1: Network Architecture  — channels, chaincodes, policies
+//   Layer 2: Node Topology         — orderers, endorsers
+//   Layer 3: Infrastructure        — hosts, networks, interconnections
+//
+// Cross-layer predicates catch architectural violations invisible to
+// single-layer analysis: unrealized intents, participation mismatches,
+// trust distribution violations, and unreachable deployments.
+//
+// Scope: Models Fabric 2.x with Raft consensus.
+// Simplifications: No MSP, PDCs, or chaincode lifecycle.
+// ============================================================================
+
+
+// ============================================================================
+// LAYER 0: CONSORTIUM STRUCTURE
+// ============================================================================
+//
+// Models the organizational landscape: who participates and what business
+// collaborations they intend. Intentionally pre-technical — a business
+// stakeholder should be able to read and validate this layer.
+// ============================================================================
+
+// The root entity. A consortium is a group of organizations that have agreed
+// to operate shared DLT infrastructure for specific business purposes.
+@color(5)
+class Consortium {
+    contains Organization[1..*] members
+    contains CollaborationIntent[1..*] intents
+    
+    // Lower-layer elements contained here for single model root
+    contains Channel[1..*] channels                      // Layer 1
+    contains CommunicationNetwork[] networks             // Layer 3
+    contains NetworkInterconnection[] interconnections   // Layer 3
+    // REV WP01-04 | R2-01, R3-04 | D7
+    // Governance requirements declared per consortium.
+
+    contains GovernanceRequirement[0..*] governanceRequirements
+}
+
+// REV WP01-04 | R2-01, R3-04 | D7
+// Project-specific governance requirements.
+
+@color(5)
+abstract class GovernanceRequirement {}
+
+class MultiOrgChannelRequirement
+    extends GovernanceRequirement {}
+
+class DistributedOrderingRequirement
+    extends GovernanceRequirement {}
+
+class DistributedHostingRequirement
+    extends GovernanceRequirement {}
+
+class SeparateOrdererHostsRequirement
+    extends GovernanceRequirement {}
+
+class MultiOrgApprovalRequirement
+    extends GovernanceRequirement {}
+
+// A real-world legal or institutional entity participating in the consortium.
+@color(0)
+class Organization {
+    // Infrastructure owned by this organization (Layer 3)
+    contains Host[1..*] hosts
+    
+    // Networks owned/operated by this organization
+    CommunicationNetwork[] ownsNetworks
+}
+
+// A declaration that a subset of consortium members intends to share a ledger
+// for a specific business purpose. The business-level precursor to a Channel.
+@color(5)
+class CollaborationIntent {
+    // Organizations that intend to transact. Minimum 2 is a modeling assumption.
+    Organization[2..*] participants
+    
+    // Realization link to Layer 1
+    Channel[0..1] realizedBy opposite realizes
+}
+
+
+// ============================================================================
+// LAYER 0: WITHIN-LAYER CONSTRAINTS
+// ============================================================================
+
+pred intentInConsortium(CollaborationIntent ci, Consortium c) <->
+    intents(c, ci).
+
+pred orgInConsortium(Organization o, Consortium c) <->
+    members(c, o).
+
+// All participants must be consortium members
+error participantNotInConsortium(CollaborationIntent ci, Organization o) <->
+    participants(ci, o),
+    intentInConsortium(ci, c),
+    !orgInConsortium(o, c).
+
+
+// ============================================================================
+// LAYER 1: NETWORK ARCHITECTURE
+// ============================================================================
+//
+// Fabric-specific technical concepts: channels as isolated ledgers,
+// chaincodes deployed on channels, endorsement policies governing validity.
+// ============================================================================
+
+// A channel is an isolated ledger shared by a subset of consortium members.
+// Technical realization of a CollaborationIntent.
+@color(2)
+class Channel {
+    contains ChaincodeInstance[1..*] chaincodes
+    
+    // Backlink to Layer 0
+    CollaborationIntent[0..1] realizes opposite realizedBy
+
+    // REV WP01-01 | R2-01 | D8
+    // Explicit application membership at Layer 1.
+    Organization[1..*] applicationMembers
+}
+
+// A deployed chaincode (smart contract) on a specific channel.
+@color(2)
+class ChaincodeInstance {
+    refers Policy[1] policy
+    // REV WP01 | R3-04
+// Allow a single endorsing node at metamodel level.
+
+    EndorsingNode[1..*] endorsedBy opposite endorses
+}
+
+// Endorsement policies define validity requirements for transactions.
+@color(4)
+abstract class Policy {}
+
+class AnyPolicy      extends Policy {}  // At least one endorser
+
+class MajorityPolicy extends Policy {}  // >50% of participating orgs
+
+class AllPolicy      extends Policy {}  // All participating orgs
+
+
+// ============================================================================
+// LAYER 1: WITHIN-LAYER CONSTRAINTS
+// ============================================================================
+
+pred chaincodePolicy(ChaincodeInstance ci, Policy p) <->
+    policy(ci, p).
+
+error unusedPolicy(Policy p) <->
+    Policy(p),
+    !chaincodePolicy(_, p).
+
+
+// ============================================================================
+// LAYER 2: NODE TOPOLOGY
+// ============================================================================
+//
+// Logical node roles: orderers sequence transactions via Raft consensus,
+// endorsers execute chaincode and sign proposals. Nodes are deployed on
+// infrastructure (Layer 3) but their *roles* are defined here.
+// ============================================================================
+
+@color(3)
+abstract class Node {
+    // Deployment link to Layer 3
+    Host[1] deployedOn
+}
+
+// Orderers participate in Raft consensus to sequence transactions.
+@color(3)
+class OrderingNode extends Node {
+    Channel[1..*] orders
+}
+
+// Endorsers execute chaincode and sign transaction proposals.
+// Also maintain ledger copies (committing peers).
+@color(3)
+class EndorsingNode extends Node {
+    ChaincodeInstance[1..*] endorses opposite endorsedBy
+}
+
+
+// ============================================================================
+// LAYER 2: PARTICIPATION PREDICATES
+// ============================================================================
+
+// Node participates in channel if it orders or endorses there
+pred nodeParticipatesInChannel(Node n, Channel c) <->
+    OrderingNode(n), orders(n, c)
+    ;
+    EndorsingNode(n), endorses(n, ci), chaincodes(c, ci).
+
+// Organization participates if it owns a host with a participating node
+pred orgParticipatesInChannel(Organization o, Channel c) <->
+    hosts(o, h),
+    deployedOn(n, h),
+    nodeParticipatesInChannel(n, c).
+
+// Check whether channel nodes belong to multiple organizations.
+pred channelHasMultipleOrgs(Channel c) <->
+    orgParticipatesInChannel(o1, c),
+    orgParticipatesInChannel(o2, c),
+    o1 != o2.
+
+// REV WP01-05 | R2-01, R3-04
+// Apply the multi-organization governance requirement
+// only when declared by the consortium.
+
+error singleOrgChannel(Channel ch) <->
+    channels(c, ch),
+    governanceRequirements(c, r),
+    MultiOrgChannelRequirement(r),
+    !channelHasMultipleOrgs(ch).
+
+// Channel needs at least one orderer
+error channelWithoutOrderer(Channel c) <->
+    Channel(c),
+    !orders(_, c).
+
+
+// ============================================================================
+// LAYER 2: ENDORSEMENT VALIDATION
+// ============================================================================
+
+// REV WP01 | R2-01
+// Check endorsement against explicit application membership.
+
+pred canEndorse(EndorsingNode n, ChaincodeInstance ci) <->
+    deployedOn(n, h),
+    hosts(o, h),
+    orgInPolicyScope(o, ci).
+
+error crossChannelEndorsement(EndorsingNode n, ChaincodeInstance ci) <->
+    endorses(n, ci),
+    !canEndorse(n, ci).
+
+// Organization-level endorsement
+// REV WP01-03 | R2-01 | D8
+// Policy scope follows explicit application membership.
+
+pred orgInPolicyScope(
+    Organization o, ChaincodeInstance ci) <->
+    chaincodes(ch, ci),
+    applicationMembers(ch, o).
+
+// REV WP01-03 | R2-01 | D8
+// Count endorsing organizations within the policy scope.
+
+pred scopedEndorser(
+    Organization o, ChaincodeInstance ci) <->
+    orgEndorsesChaincode(o, ci),
+    orgInPolicyScope(o, ci).
+
+pred orgEndorsesChaincode(Organization o, ChaincodeInstance ci) <->
+    endorses(n, ci),
+    deployedOn(n, h),
+    hosts(o, h).
+
+// AllPolicy: every participating org must endorse
+// REV WP01-03 | R2-01
+// All application members must be able to endorse.
+
+pred fullyEndorsed(ChaincodeInstance ci) <->
+    count { orgInPolicyScope(_, ci) } ==
+    count { scopedEndorser(_, ci) }.
+
+error allPolicyNotSatisfied(ChaincodeInstance ci) <->
+    chaincodePolicy(ci, p),
+    AllPolicy(p),
+    !fullyEndorsed(ci).
+
+// MajorityPolicy: >50% of participating orgs
+// REV WP01-03 | R2-01
+// Majority is calculated over application members.
+
+pred majorityEndorsed(ChaincodeInstance ci) <->
+    count { scopedEndorser(_, ci) } >
+    count { orgInPolicyScope(_, ci) } / 2.
+
+error majorityPolicyNotSatisfied(ChaincodeInstance ci) <->
+    chaincodePolicy(ci, p),
+    MajorityPolicy(p),
+    !majorityEndorsed(ci).
+
+// AnyPolicy: at least one org
+// REV WP01-03 | R2-01
+// At least one application member can endorse.
+
+pred anyEndorsed(ChaincodeInstance ci) <->
+    count { scopedEndorser(_, ci) } >= 1.
+
+error anyPolicyNotSatisfied(ChaincodeInstance ci) <->
+    chaincodePolicy(ci, p),
+    AnyPolicy(p),
+    !anyEndorsed(ci).
+
+// REV WP01-06 | R3-04 | D10
+// Governance may require approval from multiple organizations.
+
+pred requiresMultipleOrgApprovals(ChaincodeInstance ci) <->
+    policy(ci, p),
+    AllPolicy(p),
+    orgInPolicyScope(o1, ci),
+    orgInPolicyScope(o2, ci),
+    o1 != o2
+    ;
+    policy(ci, p),
+    MajorityPolicy(p),
+    orgInPolicyScope(o1, ci),
+    orgInPolicyScope(o2, ci),
+    o1 != o2.
+
+error singleOrgApproval(ChaincodeInstance ci) <->
+    chaincodes(ch, ci),
+    channels(c, ch),
+    governanceRequirements(c, r),
+    MultiOrgApprovalRequirement(r),
+    !requiresMultipleOrgApprovals(ci).
+
+// ============================================================================
+// LAYER 3: INFRASTRUCTURE
+// ============================================================================
+//
+// Physical deployment: hosts (servers/VMs), communication networks, and
+// interconnections between networks. This layer grounds the logical
+// architecture in physical reality.
+// ============================================================================
+
+// A physical or virtual machine that can host nodes.
+@color(1)
+class Host {
+    // Networks this host is connected to
+    CommunicationNetwork[1..*] connectedTo
+}
+
+// A network segment (e.g., org's internal network, cloud VPC, DMZ).
+@color(1)
+class CommunicationNetwork {}
+
+// An interconnection between two networks (e.g., VPN, peering, gateway).
+// Enables communication across network boundaries.
+@color(1)
+class NetworkInterconnection {
+    CommunicationNetwork[2] links
+}
+
+
+// ============================================================================
+// LAYER 3: CONNECTIVITY PREDICATES
+// ============================================================================
+
+// Two networks are directly connected if an interconnection links them
+pred networksDirectlyConnected(CommunicationNetwork n1, CommunicationNetwork n2) <->
+    links(ni, n1),
+    links(ni, n2),
+    n1 != n2.
+
+// Networks are reachable (transitively) through interconnections
+pred networksConnected(CommunicationNetwork n1, CommunicationNetwork n2) <->
+    n1 == n2
+    ;
+    networksDirectlyConnected+(n1, n2).
+
+// Hosts can communicate if their networks are connected
+pred hostsCanCommunicate(Host h1, Host h2) <->
+    h1 == h2
+    ;
+    connectedTo(h1, net1),
+    connectedTo(h2, net2),
+    networksConnected(net1, net2).
+
+// Nodes can communicate if their hosts can
+pred nodesCanCommunicate(Node n1, Node n2) <->
+    deployedOn(n1, h1),
+    deployedOn(n2, h2),
+    hostsCanCommunicate(h1, h2).
+
+
+// ============================================================================
+// LAYER 3: WITHIN-LAYER CONSTRAINTS
+// ============================================================================
+
+// A host must be reachable (connected to at least one network)
+// Already enforced by CommunicationNetwork[1..*] multiplicity
+
+// Network interconnection must link two different networks
+error selfInterconnection(NetworkInterconnection ni) <->
+    links(ni, n1),
+    links(ni, n2),
+    n1 == n2.
+
+
+// ============================================================================
+// CROSS-LAYER PREDICATES: Layer 0 ↔ Layer 1
+// (Consortium Structure ↔ Network Architecture)
+// ============================================================================
+
+// CL.1: Every intent must be realized by a channel
+error unrealizedIntent(CollaborationIntent ci) <->
+    CollaborationIntent(ci),
+    !realizedBy(ci, _).
+
+// REV WP01-02 | R2-01 | D8
+// Intended participants must be application members
+// of the channel realizing their collaboration.
+
+error intentParticipantNotMember(
+    Channel ch, Organization o) <->
+    realizes(ch, ci),
+    participants(ci, o),
+    !applicationMembers(ch, o).
+
+// CL.2: Intended participant must actually participate
+error intendedParticipantNotOnChannel(CollaborationIntent ci, Organization o) <->
+    participants(ci, o),
+    realizedBy(ci, ch),
+    !orgParticipatesInChannel(o, ch).
+
+// CL.3: Channel participant not in the original intent (unexpected inclusion)
+pred orgIntendedForChannel(Organization o, Channel ch) <->
+    realizes(ch, ci),
+    participants(ci, o).
+
+pred channelRealizesIntent(Channel ch) <->
+    realizes(ch, _).
+
+// REV WP01 | Align V4 with Listing 4 of the paper and the original Figure 5
+// fixtures: participation mismatch is checked for ordering organizations;
+// endorsers outside the channel are covered by crossChannelEndorsement.
+error unintendedParticipant(Channel ch, Organization o) <->
+    channelRealizesIntent(ch),
+    channelOrdererOrg(ch, o),
+    !orgIntendedForChannel(o, ch).
+
+
+// ============================================================================
+// CROSS-LAYER PREDICATES: Layer 0 ↔ Layer 2
+// (Consortium Structure ↔ Node Topology)
+// ============================================================================
+
+// CL.4: Collaboration implies distributed ordering (trust distribution)
+// Single-org ordering means that org controls transaction sequencing
+pred channelOrdererOrg(Channel ch, Organization o) <->
+    orders(n, ch),
+    deployedOn(n, h),
+    hosts(o, h).
+
+pred channelHasDistributedOrdering(Channel ch) <->
+    channelOrdererOrg(ch, o1),
+    channelOrdererOrg(ch, o2),
+    o1 != o2.
+
+// REV WP01-05 | R2-01
+// Distributed ordering as a governance requirement.
+
+error singleOrgOrdering(CollaborationIntent ci) <->
+    intents(c, ci),
+    realizedBy(ci, ch),
+    governanceRequirements(c, r),
+    DistributedOrderingRequirement(r),
+    !channelHasDistributedOrdering(ch).
+
+
+// ============================================================================
+// CROSS-LAYER PREDICATES: Layer 2 ↔ Layer 3
+// (Node Topology ↔ Infrastructure)
+// ============================================================================
+
+// CL.5: Orderers of the same channel sharing a host.
+
+// REV WP01-05 | R2-01
+// Separate ordering hosts as a governance requirement.
+
+error colocatedOrderers(
+    Channel ch, OrderingNode n1, OrderingNode n2) <->
+    channels(c, ch),
+    governanceRequirements(c, r),
+    SeparateOrdererHostsRequirement(r),
+    n1 != n2,
+    orders(n1, ch),
+    orders(n2, ch),
+    deployedOn(n1, h),
+    deployedOn(n2, h).
+
+// CL.6: Channel participants must be able to communicate
+// If two orgs are on the same channel but have no network path, the channel
+// is unrealizable — it exists on paper but not in physical reality.
+pred orgsCanCommunicateOnChannel(Organization o1, Organization o2, Channel ch) <->
+    hosts(o1, h1),
+    deployedOn(n1, h1),
+    nodeParticipatesInChannel(n1, ch),
+    hosts(o2, h2),
+    deployedOn(n2, h2),
+    nodeParticipatesInChannel(n2, ch),
+    hostsCanCommunicate(h1, h2).
+
+error unreachableChannelParticipants(Channel ch, Organization o1, Organization o2) <->
+    o1 != o2,
+    orgParticipatesInChannel(o1, ch),
+    orgParticipatesInChannel(o2, ch),
+    !orgsCanCommunicateOnChannel(o1, o2, ch).
+
+
+// ============================================================================
+// CROSS-LAYER PREDICATES: Layer 0 ↔ Layer 3
+// (Consortium Structure ↔ Infrastructure — spanning all layers)
+// ============================================================================
+
+// CL.7: Illusory distribution — all channel peers hosted by single org
+// The trust requirement (multiple orgs) is formally met, but one org
+// physically hosts everyone's infrastructure, undermining trust separation.
+pred channelNodeHostedByOrg(Channel ch, Organization hostOrg) <->
+    nodeParticipatesInChannel(n, ch),
+    deployedOn(n, h),
+    hosts(hostOrg, h).
+
+pred channelHasDistributedHosting(Channel ch) <->
+    channelNodeHostedByOrg(ch, h1),
+    channelNodeHostedByOrg(ch, h2),
+    h1 != h2.
+
+// REV WP01-05 | R2-01
+// Distributed hosting as a governance requirement.
+
+error illusoryDistribution(CollaborationIntent ci) <->
+    intents(c, ci),
+    realizedBy(ci, ch),
+    governanceRequirements(c, r),
+    DistributedHostingRequirement(r),
+    participants(ci, o1),
+    participants(ci, o2),
+    o1 != o2,
+    !channelHasDistributedHosting(ch).
+
+// CL.8: Network single point of failure — all cross-org communication
+// through one network owned by single org
+pred networkOwnedBy(CommunicationNetwork net, Organization o) <->
+    ownsNetworks(o, net).
+
+pred channelDependsOnNetwork(Channel ch, CommunicationNetwork net) <->
+    nodeParticipatesInChannel(n, ch),
+    deployedOn(n, h),
+    connectedTo(h, net).
+
+// Warning-level: all channel traffic through single-org network
+pred channelNetworkMonopoly(Channel ch, Organization o) <->
+    channelDependsOnNetwork(ch, net),
+    networkOwnedBy(net, o),
+    // All participating hosts connect through this network
+    !channelHasAlternativeNetwork(ch, o).
+
+pred channelHasAlternativeNetwork(Channel ch, Organization monopolyOrg) <->
+    channelDependsOnNetwork(ch, net),
+    !networkOwnedBy(net, monopolyOrg).
+
+
+// ============================================================================
+// DIAGNOSTIC PREDICATES
+// ============================================================================
+
+pred showOrgChannelParticipation(Organization o, Channel c) <->
+    orgParticipatesInChannel(o, c).
+
+pred showOrgEndorsement(Organization o, ChaincodeInstance ci) <->
+    orgEndorsesChaincode(o, ci).
+
+pred showIntentRealization(CollaborationIntent ci, Channel ch) <->
+    realizedBy(ci, ch).
+
+pred showHostConnectivity(Host h1, Host h2) <->
+    h1 != h2,
+    hostsCanCommunicate(h1, h2).
+
+pred showNetworkTopology(CommunicationNetwork n1, CommunicationNetwork n2) <->
+    n1 != n2,
+    networksConnected(n1, n2).
+
+declare K, ReqMultiOrg, Mfr, Dist, HostMfr, HostDist, Net, InventoryTracking, ChInventory, CC_Item, ChPrivate, CC_Audit, PolAll, EndMfr, EndDist, OrdMfr, OrdDist, EndMfrA, EndMfrB, OrdMfrP.
+// --- close the world: no invented nodes, unspecified edges are false ---
+!exists(Consortium::new).
+!exists(Organization::new).
+!exists(CollaborationIntent::new).
+!exists(Channel::new).
+!exists(ChaincodeInstance::new).
+!exists(AnyPolicy::new).
+!exists(MajorityPolicy::new).
+!exists(AllPolicy::new).
+!exists(OrderingNode::new).
+!exists(EndorsingNode::new).
+!exists(Host::new).
+!exists(CommunicationNetwork::new).
+!exists(NetworkInterconnection::new).
+default !ownsNetworks(*, *).
+default !participants(*, *).
+default !realizedBy(*, *).
+default !policy(*, *).
+default !endorsedBy(*, *).
+default !deployedOn(*, *).
+default !orders(*, *).
+default !connectedTo(*, *).
+default !links(*, *).
+!exists(MultiOrgChannelRequirement::new).
+!exists(DistributedOrderingRequirement::new).
+!exists(DistributedHostingRequirement::new).
+!exists(SeparateOrdererHostsRequirement::new).
+!exists(MultiOrgApprovalRequirement::new).
+default !governanceRequirements(*, *).
+default !applicationMembers(*, *).
+
+// REV WP01 | D8: explicit application membership.applicationMembers(ChInventory, Mfr).
+applicationMembers(ChInventory, Dist).
+applicationMembers(ChPrivate, Mfr).
+
+// REV WP01 | R2-01: the consortium requires multi-organization channels
+MultiOrgChannelRequirement(ReqMultiOrg).
+governanceRequirements(K, ReqMultiOrg).
+Consortium(K).
+Organization(Mfr). Organization(Dist).
+CollaborationIntent(InventoryTracking).
+Channel(ChInventory). Channel(ChPrivate).
+ChaincodeInstance(CC_Item). ChaincodeInstance(CC_Audit). AllPolicy(PolAll).
+Host(HostMfr). Host(HostDist). CommunicationNetwork(Net).
+EndorsingNode(EndMfr). EndorsingNode(EndDist).
+OrderingNode(OrdMfr). OrderingNode(OrdDist).
+EndorsingNode(EndMfrA). EndorsingNode(EndMfrB). OrderingNode(OrdMfrP).
+members(K, Mfr). members(K, Dist).
+intents(K, InventoryTracking).
+channels(K, ChInventory). channels(K, ChPrivate). networks(K, Net).
+hosts(Mfr, HostMfr). hosts(Dist, HostDist).
+chaincodes(ChInventory, CC_Item). chaincodes(ChPrivate, CC_Audit).
+participants(InventoryTracking, Mfr). participants(InventoryTracking, Dist).
+realizedBy(InventoryTracking, ChInventory).
+// ChPrivate realizes no intent, and only Manufacturer is on it -> the violation
+policy(CC_Item, PolAll). policy(CC_Audit, PolAll).
+endorsedBy(CC_Item, EndMfr). endorsedBy(CC_Item, EndDist).
+endorsedBy(CC_Audit, EndMfrA). endorsedBy(CC_Audit, EndMfrB).
+deployedOn(EndMfr, HostMfr). deployedOn(EndDist, HostDist).
+deployedOn(OrdMfr, HostMfr). deployedOn(OrdDist, HostDist).
+deployedOn(EndMfrA, HostMfr). deployedOn(EndMfrB, HostMfr). deployedOn(OrdMfrP, HostMfr).
+orders(OrdMfr, ChInventory). orders(OrdDist, ChInventory).
+orders(OrdMfrP, ChPrivate).
+connectedTo(HostMfr, Net). connectedTo(HostDist, Net).
