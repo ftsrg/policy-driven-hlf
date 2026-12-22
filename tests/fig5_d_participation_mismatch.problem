@@ -414,13 +414,6 @@ pred nodesCanCommunicate(Node n1, Node n2) <->
 // A host must be reachable (connected to at least one network)
 // Already enforced by CommunicationNetwork[1..*] multiplicity
 
-// Network interconnection must link two different networks
-error selfInterconnection(NetworkInterconnection ni) <->
-    links(ni, n1),
-    links(ni, n2),
-    n1 == n2.
-
-
 // ============================================================================
 // CROSS-LAYER PREDICATES: Layer 0 ↔ Layer 1
 // (Consortium Structure ↔ Network Architecture)
