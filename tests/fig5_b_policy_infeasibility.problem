@@ -63,13 +63,11 @@ class Consortium {
     contains Channel[1..*] channels                      // Layer 1
     contains CommunicationNetwork[] networks             // Layer 3
     contains NetworkInterconnection[] interconnections   // Layer 3
-    // REV WP01-04 | R2-01, R3-04 | D7
     // Governance requirements declared per consortium.
 
     contains GovernanceRequirement[0..*] governanceRequirements
 }
 
-// REV WP01-04 | R2-01, R3-04 | D7
 // Project-specific governance requirements.
 
 @color(5)
@@ -146,7 +144,6 @@ class Channel {
     // Backlink to Layer 0
     CollaborationIntent[0..1] realizes opposite realizedBy
 
-    // REV WP01-01 | R2-01 | D8
     // Explicit application membership at Layer 1.
     Organization[1..*] applicationMembers
 }
@@ -155,7 +152,6 @@ class Channel {
 @color(2)
 class ChaincodeInstance {
     refers Policy[1] policy
-    // REV WP01 | R3-04
 // Allow a single endorsing node at metamodel level.
 
     EndorsingNode[1..*] endorsedBy opposite endorses
@@ -235,7 +231,6 @@ pred channelHasMultipleOrgs(Channel c) <->
     orgParticipatesInChannel(o2, c),
     o1 != o2.
 
-// REV WP01-05 | R2-01, R3-04
 // Apply the multi-organization governance requirement
 // only when declared by the consortium.
 
@@ -255,7 +250,6 @@ error channelWithoutOrderer(Channel c) <->
 // LAYER 2: ENDORSEMENT VALIDATION
 // ============================================================================
 
-// REV WP01 | R2-01
 // Check endorsement against explicit application membership.
 
 pred canEndorse(EndorsingNode n, ChaincodeInstance ci) <->
@@ -268,7 +262,6 @@ error crossChannelEndorsement(EndorsingNode n, ChaincodeInstance ci) <->
     !canEndorse(n, ci).
 
 // Organization-level endorsement
-// REV WP01-03 | R2-01 | D8
 // Policy scope follows explicit application membership.
 
 pred orgInPolicyScope(
@@ -276,7 +269,6 @@ pred orgInPolicyScope(
     chaincodes(ch, ci),
     applicationMembers(ch, o).
 
-// REV WP01-03 | R2-01 | D8
 // Count endorsing organizations within the policy scope.
 
 pred scopedEndorser(
@@ -290,7 +282,6 @@ pred orgEndorsesChaincode(Organization o, ChaincodeInstance ci) <->
     hosts(o, h).
 
 // AllPolicy: every participating org must endorse
-// REV WP01-03 | R2-01
 // All application members must be able to endorse.
 
 pred fullyEndorsed(ChaincodeInstance ci) <->
@@ -303,7 +294,6 @@ error allPolicyNotSatisfied(ChaincodeInstance ci) <->
     !fullyEndorsed(ci).
 
 // MajorityPolicy: >50% of participating orgs
-// REV WP01-03 | R2-01
 // Majority is calculated over application members.
 
 pred majorityEndorsed(ChaincodeInstance ci) <->
@@ -316,7 +306,6 @@ error majorityPolicyNotSatisfied(ChaincodeInstance ci) <->
     !majorityEndorsed(ci).
 
 // AnyPolicy: at least one org
-// REV WP01-03 | R2-01
 // At least one application member can endorse.
 
 pred anyEndorsed(ChaincodeInstance ci) <->
@@ -327,7 +316,6 @@ error anyPolicyNotSatisfied(ChaincodeInstance ci) <->
     AnyPolicy(p),
     !anyEndorsed(ci).
 
-// REV WP01-06 | R3-04 | D10
 // Governance may require approval from multiple organizations.
 
 pred requiresMultipleOrgApprovals(ChaincodeInstance ci) <->
@@ -426,7 +414,6 @@ error unrealizedIntent(CollaborationIntent ci) <->
     CollaborationIntent(ci),
     !realizedBy(ci, _).
 
-// REV WP01-02 | R2-01 | D8
 // Intended participants must be application members
 // of the channel realizing their collaboration.
 
@@ -450,8 +437,7 @@ pred orgIntendedForChannel(Organization o, Channel ch) <->
 pred channelRealizesIntent(Channel ch) <->
     realizes(ch, _).
 
-// REV WP01 | Align V4 with Listing 4 of the paper and the original Figure 5
-// fixtures: participation mismatch is checked for ordering organizations;
+// Participation mismatch is checked for ordering organizations;
 // endorsers outside the channel are covered by crossChannelEndorsement.
 error unintendedParticipant(Channel ch, Organization o) <->
     channelRealizesIntent(ch),
@@ -476,7 +462,6 @@ pred channelHasDistributedOrdering(Channel ch) <->
     channelOrdererOrg(ch, o2),
     o1 != o2.
 
-// REV WP01-05 | R2-01
 // Distributed ordering as a governance requirement.
 
 error singleOrgOrdering(CollaborationIntent ci) <->
@@ -494,7 +479,6 @@ error singleOrgOrdering(CollaborationIntent ci) <->
 
 // CL.5: Orderers of the same channel sharing a host.
 
-// REV WP01-05 | R2-01
 // Separate ordering hosts as a governance requirement.
 
 error colocatedOrderers(
@@ -545,7 +529,6 @@ pred channelHasDistributedHosting(Channel ch) <->
     channelNodeHostedByOrg(ch, h2),
     h1 != h2.
 
-// REV WP01-05 | R2-01
 // Distributed hosting as a governance requirement.
 
 error illusoryDistribution(CollaborationIntent ci) <->
@@ -633,7 +616,7 @@ default !links(*, *).
 default !governanceRequirements(*, *).
 default !applicationMembers(*, *).
 
-// REV WP01 | D8: explicit application membership.
+// Explicit application membership.
 applicationMembers(ChInventory, Mfr).
 applicationMembers(ChInventory, Dist).
 applicationMembers(ChInventory, Ret).
