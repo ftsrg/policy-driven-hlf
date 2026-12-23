@@ -3,8 +3,8 @@
 Each `.problem` file below was opened in Refinery with the revised metamodel.
 The table lists the errors we expect and whether Refinery reported exactly these errors.
 
-Model version (commit): f80cab8
-Date of the runs: Dec. 21, 2026
+Model version (commit): a830ddf
+Date of the runs: Dec. 23, 2026
 
 | File | What it tests | Expected errors | Result |
 |---|---|---|---|
